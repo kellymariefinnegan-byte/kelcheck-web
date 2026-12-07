@@ -639,7 +639,8 @@ async function drawPaperwork(emp) {
     self_id: "Voluntary Self-Identification",
   };
   const when = (d) => new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-  const left = kinds.filter((k) => k !== "self_id" && !latest(k)).length;
+  const contacts = (emp.emergency_contacts ?? []).filter((c) => (c.name ?? "").trim());
+  const left = kinds.filter((k) => k !== "self_id" && !latest(k)).length + (contacts.length ? 0 : 1);
   // Signed links for company documents, made now so tapping opens them straight away.
   const links = await Promise.all((company ?? []).map(async (c) => {
     const { data } = await sb.storage.from("company-documents").createSignedUrl(c.file_name, 3600);
@@ -650,6 +651,13 @@ async function drawPaperwork(emp) {
     <h2>New hire paperwork</h2>
     <p class="muted" style="margin-top:-4px">${left ? `${left} to go.` : "All done — thank you!"} Forms with your Social Security or bank numbers are locked so only the owner can open them.</p>
     <div class="card">
+      <div class="check">
+        <div class="dot ${contacts.length ? "done" : "todo"}">${contacts.length ? "✓" : ""}</div>
+        <div class="grow"><b>Emergency Contacts</b><div class="muted">${contacts.length
+          ? esc(contacts.map((c) => `${c.name}${c.relationship ? ` (${c.relationship})` : ""}`).join(", "))
+          : "To do · who to call if something happens at work"}</div></div>
+        <button class="btn ${contacts.length ? "" : "pink"}" id="emergency" type="button">${contacts.length ? "Edit" : "Start"}</button>
+      </div>
       ${kinds.map((k) => {
         const d = latest(k), optional = k === "self_id";
         let status = d ? `Done ${when(d.created_at)}` : optional ? "Optional" : "To do";
@@ -670,7 +678,51 @@ async function drawPaperwork(emp) {
         : `<p class="muted">Nothing shared yet.</p>`}
     </div>`;
   pane.querySelectorAll("[data-form]").forEach((b) => (b.onclick = () => drawForm(emp, b.dataset.form, links)));
+  document.getElementById("emergency").onclick = () => drawEmergency(emp);
   pane.querySelectorAll('[data-handbook="1"]').forEach((a) => (a.onclick = () => { startAnswers(emp).handbookOpened = true; }));
+}
+
+// Emergency contacts: up to three, saved straight to the employee's own
+// profile (save_my_emergency_contacts changes nothing else on it).
+function drawEmergency(emp) {
+  const pane = document.getElementById("pane");
+  const list = (emp.emergency_contacts ?? []).map((c) => ({ ...c }));
+  if (!list.length) list.push({ name: "", relationship: "", phone: "", alt_phone: "" });
+  const draw = (message = "") => {
+    pane.innerHTML = `
+      <p><button class="link" id="back" type="button">‹ Paperwork</button></p>
+      <h2>Emergency contacts</h2>
+      <p class="muted" style="margin-top:-4px">Who the shop should call if something happens to you at work. Up to three.</p>
+      ${list.map((c, i) => `<div class="card" data-i="${i}">
+        <p><b>Contact ${i + 1}</b>${list.length > 1 ? ` <button class="link" data-remove="${i}" type="button">Remove</button>` : ""}</p>
+        <label>Name</label><input data-f="name" value="${esc(c.name)}" autocomplete="off">
+        <label>Relationship (spouse, parent, friend…)</label><input data-f="relationship" value="${esc(c.relationship)}">
+        <label>Phone</label><input data-f="phone" type="tel" inputmode="tel" value="${esc(c.phone)}">
+        <label>Other phone (optional)</label><input data-f="alt_phone" type="tel" inputmode="tel" value="${esc(c.alt_phone)}">
+      </div>`).join("")}
+      ${list.length < 3 ? `<p><button class="btn" id="add" type="button">Add another contact</button></p>` : ""}
+      ${message ? `<div class="msg bad" role="alert">${esc(message)}</div>` : ""}
+      <p><button class="btn pink" id="save" type="button">Save</button></p>`;
+    const read = () => pane.querySelectorAll("[data-i]").forEach((card) => {
+      const c = list[Number(card.dataset.i)];
+      card.querySelectorAll("[data-f]").forEach((el) => (c[el.dataset.f] = el.value.trim()));
+    });
+    document.getElementById("back").onclick = () => drawPaperwork(emp);
+    pane.querySelectorAll("[data-remove]").forEach((b) => (b.onclick = () => { read(); list.splice(Number(b.dataset.remove), 1); draw(); }));
+    const add = document.getElementById("add");
+    if (add) add.onclick = () => { read(); list.push({ name: "", relationship: "", phone: "", alt_phone: "" }); draw(); };
+    document.getElementById("save").onclick = async () => {
+      read();
+      const filled = list.filter((c) => c.name || c.phone);
+      if (!filled.length) return draw("Add at least one contact.");
+      if (filled.some((c) => !c.name || !c.phone)) return draw("Give a name and phone number for each contact.");
+      const { data, error } = await sb.rpc("save_my_emergency_contacts", { contacts: filled });
+      if (error) return draw(error.message);
+      emp.emergency_contacts = data;
+      drawPaperwork(emp);
+    };
+  };
+  draw();
 }
 
 // One field. `key` is in ANSWERS; `type` text|date|number|select|check|radio.
