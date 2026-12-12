@@ -199,7 +199,9 @@ function showSignIn(message) {
       <button class="primary" type="submit">Sign in</button>
       <div class="msg ${message ? "ok" : ""}" id="msg">${esc(message ?? "")}</div>
     </form>
-    <p class="muted">Forgot your password, or no account yet? Ask the owner to send you a link.</p>`;
+    <p><button class="link" id="forgot" type="button">Forgot your password?</button></p>
+    <p class="muted">No account yet? Ask the owner to send you a link.</p>`;
+  document.getElementById("forgot").onclick = () => showForgot(document.getElementById("email").value.trim());
   document.getElementById("f").onsubmit = async (e) => {
     e.preventDefault();
     const msg = document.getElementById("msg");
@@ -210,6 +212,37 @@ function showSignIn(message) {
     });
     if (error) { msg.className = "msg bad"; msg.textContent = "That email and password didn't work."; return; }
     route();
+  };
+}
+
+// ---------------------------------------------------------------- Forgot your password?
+
+function showForgot(email) {
+  setHeader("");
+  app.innerHTML = `
+    <h1>Forgot your password?</h1>
+    <p class="lead">Type the email you sign in with. We'll email you a link to choose a new password.</p>
+    <form class="card" id="f">
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="username" required value="${esc(email ?? "")}">
+      <button class="primary" type="submit" id="go">Email me a link</button>
+      <div class="msg" id="msg"></div>
+    </form>
+    <p><button class="link" id="back" type="button">‹ Back to sign in</button></p>`;
+  document.getElementById("back").onclick = () => showSignIn();
+  document.getElementById("f").onsubmit = async (e) => {
+    e.preventDefault();
+    const to = document.getElementById("email").value.trim().toLowerCase();
+    const msg = document.getElementById("msg"), go = document.getElementById("go");
+    go.disabled = true; msg.className = "msg"; msg.textContent = "Sending…";
+    const { data, error } = await sb.functions.invoke("manage-logins", { body: { action: "forgot", email: to } });
+    if (error || !data?.ok) {
+      let text = "That didn't send. Check your connection and try again.";
+      try { text = (await error.context.json()).error ?? text; } catch { /* keep the plain message */ }
+      msg.className = "msg bad"; msg.textContent = text; go.disabled = false; return;
+    }
+    msg.className = "msg ok";
+    msg.textContent = `If ${to} has a KelCheck login, a link to choose a new password is on its way. Check your junk folder too.`;
   };
 }
 
